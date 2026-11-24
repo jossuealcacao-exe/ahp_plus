@@ -64,6 +64,22 @@ export function npmEnvironmentForProjectInstall() {
   return environment;
 }
 
+// npm on Windows is npm.cmd, and Node does not start a .cmd without a shell: `spawnSync npm ENOENT`
+// (MADRE on Windows, 2026-11-23). npm's own script runs under this same Node instead: the one npx
+// came with, the one beside this Node, or the one beside an npm on PATH. A shell only when none is found.
+export function npmCommand(args, { platform = process.platform, env = process.env, execPath = process.execPath, exists = fs.existsSync } = {}) {
+  if (platform !== 'win32') return { command: 'npm', args, shell: false };
+  const { join, dirname } = path.win32;
+  const script = (dir) => join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const candidates = [
+    env.npm_execpath && /np[mx]-cli\.js$/i.test(env.npm_execpath) ? join(dirname(env.npm_execpath), 'npm-cli.js') : null,
+    script(dirname(execPath)),
+    ...String(env.PATH ?? env.Path ?? '').split(';').filter(Boolean).map(script),
+  ];
+  const cli = candidates.find((file) => file && exists(file));
+  return cli ? { command: execPath, args: [cli, ...args], shell: false } : { command: 'npm.cmd', args, shell: true };
+}
+
 function ensureLocalPackage(repoRoot, options) {
   const manifest = ensureProjectPackageManifest(repoRoot);
   if (options.install === false) return { status: 'SKIPPED', reason: '--no-install', manifest };
@@ -76,8 +92,10 @@ function ensureLocalPackage(repoRoot, options) {
   }
   const spec = `${PACKAGE.name}@${PACKAGE.version}`;
   try {
-    execFileSync('npm', ['install', '--save-dev', '--save-exact', spec], {
+    const npm = npmCommand(['install', '--save-dev', '--save-exact', spec]);
+    execFileSync(npm.command, npm.args, {
       cwd: repoRoot,
+      shell: npm.shell,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       env: npmEnvironmentForProjectInstall(),

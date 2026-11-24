@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.4.3 — 2026-11-23
+
+- `setup` installs the project-local package on Windows. npm there is
+  `npm.cmd`, which Node does not start without a shell, so every Windows setup
+  stopped at `spawnSync npm ENOENT`. npm's own script now runs under the same
+  Node: the one npx came with, the one beside this Node, or one on `PATH`.
+
 ## 1.4.2 — 2026-10-02
 
 - Stop the secret scan from flagging ordinary file names. A token such as

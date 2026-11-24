@@ -8,7 +8,7 @@ Para instalar la versión estable desde npm:
 
 ```bash
 cd /ruta/al/proyecto
-npx @jossuealcala/ahp-plus@1.4.2 setup .
+npx @jossuealcala/ahp-plus@1.4.3 setup .
 ```
 
 Este comando fija AHP+ como dependencia local, crea o actualiza `.ahp/`, instala

@@ -28,7 +28,7 @@ import { containsSecret } from '../src/validation.mjs';
 test('CLI reports the package version', () => {
   for (const argv of [['version'], ['--version']]) {
     const result = runAhp(process.cwd(), argv);
-    assert.equal(result.stdout.trim(), '1.4.2');
+    assert.equal(result.stdout.trim(), '1.4.3');
   }
 });
 
