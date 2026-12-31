@@ -4,17 +4,16 @@
 - Phase: VERIFIED
 - Objective: Deliver AHP+ 1.4 simple setup, bounded live Codex-Claude consultation, and device-authenticated encrypted relay
 - Confidence: VERIFIED
-- Git branch: claude/integrate-1.4.3
-- Git commit: aca20304f832a661ec1775ddd87b0ae443261a7c
+- Git branch: main
+- Git commit: 220688cbc3b023d30372a5018773975ddcd22fd5
 - Working tree: DIRTY
 - Portability: LOCAL_ONLY — Project working-tree changes are not transported by Git.
-- State revision: 804afd4202edc56285259549d86e0fee0b84ee44d21b19721a0659311610e7d7
-- Next action: With owner authority, push the 1.4.3 integration to main, confirm the CI matrix, then tag v1.4.3 at 43d222a, the commit that matches the npm package.
+- State revision: 366e4cdda2d535dee9c5bd81e3c6eed5170f41c2597700e278120775dbc54697
+- Next action: 1.4.3 is released on npm and GitHub (tag v1.4.3 at 43d222a, CI run 53009251582). Agree the next AHP+ work item with the owner.
 
 ## Blockers
 
-- 1.4.3 is on npm but its commits and v1.4.3 tag are not on GitHub
-- CI matrix has not run on 1.4.3
+- None.
 
 ## Latest checkpoint
 
