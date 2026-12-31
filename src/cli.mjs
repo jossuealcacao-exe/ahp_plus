@@ -12,7 +12,7 @@ import { createHandoff, inspectHandoff, receiveHandoff } from './handoffs.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { applyMigration, migrationPlan } from './migration.mjs';
 import { adapterNames, installAdapter } from './adapters.mjs';
-import { preflightWrite } from './preflight.mjs';
+import { damageNotice, preflightWrite } from './preflight.mjs';
 import { appendContinuityEvent, findContinuityEvent, inspectContinuityEvent, listContinuityEvents } from './events.mjs';
 import { applyUpgrade, upgradePlan } from './upgrade.mjs';
 import {
@@ -472,8 +472,8 @@ export async function run(argv) {
   if (command === 'checkpoint') return { value: createCheckpoint(target(options, positionals[1]), options), exitCode: 0 };
   if (command === 'set-state') {
     const input = target(options, positionals[1]);
-    const { repo } = preflightWrite(input, options, 'state');
-    const value = updateProjectState(repo, options);
+    const { repo, damaged } = preflightWrite(input, options, 'state', { reads: () => false });
+    const value = { ...updateProjectState(repo, options), ...damageNotice(damaged) };
     return { value, exitCode: 0 };
   }
   if (command === 'record') {

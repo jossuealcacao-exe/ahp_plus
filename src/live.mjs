@@ -408,7 +408,7 @@ function toolsList() {
         properties: {
           room_id: { type: 'string', pattern: '^conv-' },
           for: { type: 'string', minLength: 1 },
-          after: { type: 'string', pattern: '^EVT-' },
+          after: { type: 'string', pattern: '^EVT-', description: 'The next_after value of the previous read, or one event ID.' },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
         },
         required: ['room_id', 'for'],
@@ -423,7 +423,7 @@ function toolsList() {
         properties: {
           room_id: { type: 'string', pattern: '^conv-' },
           for: { type: 'string', minLength: 1 },
-          after: { type: 'string', pattern: '^EVT-' },
+          after: { type: 'string', pattern: '^EVT-', description: 'The next_after value of the previous read, or one event ID.' },
           timeout: { type: 'integer', minimum: 1, maximum: 300 },
           interval: { type: 'number', minimum: 0.2, maximum: 30 },
         },

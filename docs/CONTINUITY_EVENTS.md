@@ -15,7 +15,11 @@ This causal chain can detect:
 - modification of a capsule;
 - a missing parent;
 - substitution of a parent with different content;
-- duplicate or reordered events when sequence and parent links are checked.
+- reordered events, and sequence numbers that no event holds.
+
+Two events can share a sequence when their authors wrote at the same time or on
+different Git branches. Both are kept, and the parent links show the branch.
+(From 1.5; a 1.4.x CLI reports it as an error.)
 
 SHA-256 does not authenticate Claude, Codex, ChatGPT, a user, or a device. An
 actor field remains a declaration unless a provider supplies separately

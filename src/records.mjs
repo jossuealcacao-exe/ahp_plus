@@ -10,8 +10,8 @@ import {
 } from './constants.mjs';
 import { csv } from './args.mjs';
 import { AhpError, invariant } from './errors.mjs';
-import { makeId, now, readJson, walkJson, writeJsonAtomic, writeJsonExclusive } from './fs-utils.mjs';
-import { preflightWrite, recordFile } from './preflight.mjs';
+import { makeId, now, readJsonObjects, relativeUnix, writeJsonAtomic, writeJsonExclusive } from './fs-utils.mjs';
+import { damageNotice, preflightWrite, recordFile } from './preflight.mjs';
 import { documentVersion, projectId, repository } from './state.mjs';
 
 const DEFAULT_STATUS = Object.freeze({
@@ -55,10 +55,16 @@ function directoryFor(repo, kind) {
   return path.join(repo.paths.records, plural);
 }
 
+// A note written by hand can lack what every view prints. `verify` names it; the views leave it out.
+function isPresentable(record) {
+  return ['id', 'kind', 'title', 'status'].every((key) => typeof record[key] === 'string');
+}
+
 export function allRecords(repoOrInput = '.') {
   const repo = typeof repoOrInput === 'string' ? repository(repoOrInput) : repoOrInput;
-  return [...walkJson(repo.paths.records), ...walkJson(repo.paths.evidence)]
-    .map((file) => ({ file, record: readJson(file) }))
+  return [...readJsonObjects(repo.paths.records), ...readJsonObjects(repo.paths.evidence)]
+    .map(({ file, value: record }) => ({ file, record }))
+    .filter(({ record }) => isPresentable(record))
     .sort((left, right) => String(right.record.updated_at || '').localeCompare(String(left.record.updated_at || '')));
 }
 
@@ -66,9 +72,17 @@ export function findRecord(repoOrInput, id) {
   return allRecords(repoOrInput).find(({ record }) => record.id === id) || null;
 }
 
+/** Matches the state file of one record, found by name or, when it was named by hand, by content. */
+function isRecordFile(input, id) {
+  const repo = repository(input);
+  const hit = findRecord(repo, id);
+  const located = hit && relativeUnix(repo.stateRoot, hit.file);
+  return (file) => file === located || file.endsWith(`/${id}.json`);
+}
+
 export function createRecord(input, kind, options = {}) {
   invariant(RECORD_KINDS.includes(kind), `Invalid record kind ${kind}`, { code: 'INVALID_KIND' });
-  const { repo } = preflightWrite(input, options, `record:${kind}`);
+  const { repo, damaged } = preflightWrite(input, options, `record:${kind}`, { reads: () => false });
   const { status, confidence } = assertCommon(kind, options);
   const sourceRefs = csv(options.source);
   if (kind === 'qa' && status === 'PASS') {
@@ -95,11 +109,11 @@ export function createRecord(input, kind, options = {}) {
   };
   const file = path.join(directoryFor(repo, kind), `${id}.json`);
   writeJsonExclusive(file, record);
-  return { ...record, file: path.relative(repo.repoRoot, file).split(path.sep).join('/') };
+  return { ...record, file: path.relative(repo.repoRoot, file).split(path.sep).join('/'), ...damageNotice(damaged) };
 }
 
 export function createEvidence(input, options = {}) {
-  const { repo } = preflightWrite(input, options, 'evidence');
+  const { repo, damaged } = preflightWrite(input, options, 'evidence', { reads: () => false });
   const { status, confidence } = assertCommon('evidence', options);
   invariant(options.type && EVIDENCE_TYPES.includes(options.type), `Invalid evidence type ${options.type || 'missing'}. Allowed values: ${EVIDENCE_TYPES.join(', ')}`, {
     code: 'INVALID_EVIDENCE_TYPE', details: { value: options.type || null, allowed: EVIDENCE_TYPES },
@@ -133,7 +147,7 @@ export function createEvidence(input, options = {}) {
   };
   const file = path.join(repo.paths.evidence, `${id}.json`);
   writeJsonExclusive(file, record);
-  return { ...record, file: path.relative(repo.repoRoot, file).split(path.sep).join('/') };
+  return { ...record, file: path.relative(repo.repoRoot, file).split(path.sep).join('/'), ...damageNotice(damaged) };
 }
 
 export function listRecords(input, kind = null, options = {}) {
@@ -146,7 +160,7 @@ export function listRecords(input, kind = null, options = {}) {
 }
 
 export function closeRecord(input, id, options = {}) {
-  const { repo } = preflightWrite(input, options, `record:${id}`);
+  const { repo, damaged } = preflightWrite(input, options, `record:${id}`, { reads: isRecordFile(input, id) });
   const hit = findRecord(repo, id);
   invariant(hit, `Record not found: ${id}`, { code: 'NOT_FOUND', exitCode: 2 });
   invariant(!(hit.record.kind === 'decision' && hit.record.status === 'ACCEPTED'),
@@ -164,7 +178,7 @@ export function closeRecord(input, id, options = {}) {
     close_reason: String(options.reason || ''),
   };
   writeJsonAtomic(hit.file, updated);
-  return updated;
+  return { ...updated, ...damageNotice(damaged) };
 }
 
 export function supersedeDecision(input, id, options = {}) {
@@ -174,7 +188,7 @@ export function supersedeDecision(input, id, options = {}) {
   invariant(options.title, '--title is required', { code: 'INVALID_ARGUMENT' });
   const status = options.accept ? 'ACCEPTED' : 'PROPOSED';
   const confidence = String(options.confidence || (options.accept ? 'USER_CONFIRMED' : 'UNVERIFIED'));
-  const { repo } = preflightWrite(input, options, `decision:${id}`);
+  const { repo, damaged } = preflightWrite(input, options, `decision:${id}`, { reads: isRecordFile(input, id) });
   if (status === 'ACCEPTED') invariant(['VERIFIED', 'USER_CONFIRMED'].includes(confidence), 'Accepted decisions require verified authority', { code: 'INVALID_CONFIDENCE' });
   const timestamp = now();
   const replacement = {
@@ -196,5 +210,5 @@ export function supersedeDecision(input, id, options = {}) {
   };
   const file = recordFile(repo, 'decision', replacement.id);
   writeJsonExclusive(file, replacement);
-  return replacement;
+  return { ...replacement, ...damageNotice(damaged) };
 }

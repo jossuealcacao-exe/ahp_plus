@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -1017,4 +1018,181 @@ test('secret scan flags real-looking keys but not file names that contain Â«rk-Â
   assert.equal(containsSecret('ghp_0123456789abcdefghijklmnopqrstuvwx'), true);
   assert.equal(containsSecret('-----BEGIN OPENSSH PRIVATE KEY-----'), true);
   assert.equal(containsSecret('password = "correct-horse-battery"'), true);
+});
+
+function openRoom(repo, title = 'Fork room') {
+  return jsonAhp(repo, ['conversation', 'open', title, '--participants', 'codex,claude,cursor', '--from', 'codex']).room;
+}
+
+function say(repo, room, from, text) {
+  return jsonAhp(repo, ['conversation', 'send', room.room_id, text, '--from', from]).message;
+}
+
+function inbox(repo, room, recipient, ...options) {
+  return jsonAhp(repo, ['conversation', 'inbox', room.room_id, '--for', recipient, ...options]);
+}
+
+test('a room written on two branches stays valid after Git merges them', (context) => {
+  const temporary = temporaryDirectory('ahp-fork-merge-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'fork-merge');
+  const room = openRoom(repo);
+  commitAll(repo, 'test: open room');
+
+  git(repo, 'switch', '-c', 'side');
+  const side = say(repo, room, 'claude', 'Written on the side branch');
+  commitAll(repo, 'test: side message');
+  git(repo, 'switch', 'main');
+  const main = say(repo, room, 'codex', 'Written on main');
+  commitAll(repo, 'test: main message');
+  const read = inbox(repo, room, 'cursor');
+  assert.equal(read.next_after, main.event_id);
+  git(repo, 'merge', '--no-edit', 'side');
+
+  assert.equal(side.sequence, main.sequence);
+  assert.deepEqual(jsonAhp(repo, ['verify']).errors, []);
+
+  // The side message is older than the reader's cursor, and still new to that reader.
+  const unread = inbox(repo, room, 'cursor', '--after', read.next_after);
+  assert.deepEqual(unread.messages.map((message) => message.event_id), [side.event_id]);
+  assert.deepEqual(unread.next_after.split(',').sort(), [main.event_id, side.event_id].sort());
+  assert.equal(inbox(repo, room, 'cursor', '--after', unread.next_after).status, 'EMPTY');
+
+  const joined = say(repo, room, 'codex', 'Written after the merge');
+  assert.equal(joined.sequence, main.sequence + 1);
+  assert.deepEqual([joined.parent_event_id, ...joined.merge_parent_event_ids].sort(), [main.event_id, side.event_id].sort());
+  assert.equal(inbox(repo, room, 'cursor').next_after, joined.event_id);
+  assert.equal(jsonAhp(repo, ['message', 'verify', joined.event_id]).causal_parent_valid, true);
+  for (const write of [
+    ['checkpoint', '--summary', 'After the merge'],
+    ['record', 'task', '--title', 'After the merge'],
+    ['handoff', 'create', '--to', 'claude'],
+  ]) jsonAhp(repo, write);
+  assert.deepEqual(jsonAhp(repo, ['verify']).errors, []);
+});
+
+test('simultaneous messages in one room are all kept and leave valid state', async (context) => {
+  const temporary = temporaryDirectory('ahp-concurrent-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'concurrent-room');
+  const room = openRoom(repo);
+  const results = await Promise.all(Array.from({ length: 6 }, (_, index) => new Promise((resolve) => {
+    execFile(process.execPath, [cli, 'conversation', 'send', room.room_id, `Message ${index}`, '--from', 'codex'],
+      { cwd: repo }, (error, stdout, stderr) => resolve({ error, stderr }));
+  })));
+  for (const { error, stderr } of results) assert.equal(error, null, stderr);
+  assert.deepEqual(jsonAhp(repo, ['verify']).errors, []);
+  assert.equal(inbox(repo, room, 'claude').count, 6);
+  const limited = inbox(repo, room, 'claude', '--limit', '2');
+  assert.deepEqual([limited.count, limited.omitted_older_messages], [2, 4]);
+  const directory = path.join(repo, '.ahp/events', room.room_id);
+  assert.deepEqual(fs.readdirSync(directory).filter((name) => !name.endsWith('.json')), []);
+});
+
+test('a missing event is still reported and stops writes to its session only', (context) => {
+  const temporary = temporaryDirectory('ahp-missing-event-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'missing-event');
+  const room = openRoom(repo);
+  const lost = say(repo, room, 'codex', 'This one disappears');
+  say(repo, room, 'claude', 'This one follows it');
+  fs.rmSync(path.join(repo, '.ahp/events', room.room_id, `${lost.event_id}.json`));
+
+  const errors = jsonAhp(repo, ['verify'], { expect: 2 }).errors.join('\n');
+  assert.match(errors, /missing causal parent/);
+  assert.match(errors, /session sequence gap; expected 2, found 3/);
+  const refused = runAhp(repo, ['conversation', 'send', room.room_id, 'More', '--from', 'codex'], { expect: 2 });
+  assert.match(refused.stderr, /INVALID_STATE/);
+  const other = openRoom(repo, 'Another room');
+  assert.ok(say(repo, other, 'codex', 'Unaffected').event_id);
+});
+
+test('a damaged record is reported without stopping writes that do not depend on it', (context) => {
+  const temporary = temporaryDirectory('ahp-damaged-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'damaged-record');
+  const room = openRoom(repo);
+  const task = jsonAhp(repo, ['record', 'task', '--title', 'Healthy task']);
+  const damaged = {
+    'records/decisions/DEC-20260101-AAAAAAAA.json': '{"id":"DEC-20260101-AAAAAAAA","title":"By hand"}\n',
+    'records/tasks/TASK-20260101-BBBBBBBB.json': '<<<<<<< HEAD\n{}\n',
+  };
+  for (const [name, content] of Object.entries(damaged)) {
+    fs.mkdirSync(path.dirname(path.join(repo, '.ahp', name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.ahp', name), content);
+  }
+
+  assert.match(jsonAhp(repo, ['verify'], { expect: 2 }).errors.join('\n'), /TASK-20260101-BBBBBBBB\.json: invalid JSON/);
+  runAhp(repo, ['verify', '--strict'], { expect: 2 });
+  for (const write of [
+    ['conversation', 'send', room.room_id, 'Still talking', '--from', 'codex'],
+    ['checkpoint', '--summary', 'Still saving'],
+    ['record', 'task', '--title', 'Still recording'],
+    ['close', task.id],
+    ['set-state', '--next-action', 'Repair the damaged files'],
+  ]) {
+    assert.deepEqual(jsonAhp(repo, write).state_damage.files.sort(), Object.keys(damaged), write.join(' '));
+  }
+  assert.equal(jsonAhp(repo, ['status']).readiness.local, 'BLOCKED');
+  assert.match(runAhp(repo, ['context', '--format', 'markdown']).stdout, /## Damaged state/);
+
+  // Named by hand and invalid, but readable: closing it would write over the damage.
+  fs.writeFileSync(path.join(repo, '.ahp/records/tasks/my-note.json'),
+    '{"id":"BUG-20260101-CCCCCCCC","kind":"bug","title":"By hand","status":"OPEN"}\n');
+  for (const blocked of [
+    ['handoff', 'create', '--to', 'claude'],
+    ['close', 'DEC-20260101-AAAAAAAA', '--status', 'REJECTED'],
+    ['close', 'BUG-20260101-CCCCCCCC'],
+  ]) assert.match(runAhp(repo, blocked, { expect: 2 }).stderr, /INVALID_STATE/);
+});
+
+test('damaged project state, a damaged lock, or a possible secret stops every write', (context) => {
+  const temporary = temporaryDirectory('ahp-core-damage-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'core-damage');
+  const checkpoint = ['checkpoint', '--summary', 'Must not be written'];
+  const stateFile = path.join(repo, '.ahp/state/project.json');
+  const original = fs.readFileSync(stateFile, 'utf8');
+  fs.writeFileSync(stateFile, original.replace(/"phase": "[^"]*"/, '"phase": "NOT_A_PHASE"'));
+  assert.match(runAhp(repo, checkpoint, { expect: 2 }).stderr, /INVALID_STATE/);
+  fs.writeFileSync(stateFile, original);
+
+  const files = {
+    'locks/LOCK-20260101-AAAAAAAA.json': '{ "scope": ',
+    'records/note.md': `token ghp_${'a1B2'.repeat(9)}\n`,
+  };
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(repo, '.ahp', name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    assert.match(runAhp(repo, checkpoint, { expect: 2 }).stderr, /INVALID_STATE/, name);
+    fs.rmSync(file);
+  }
+  jsonAhp(repo, checkpoint);
+});
+
+test('relay delivers a message to a receiver that wrote in the same session meanwhile', (context) => {
+  const temporary = temporaryDirectory('ahp-relay-fork-');
+  context.after(() => removeTemporary(temporary));
+  const source = createGitRepository(path.join(temporary, 'source'));
+  initializeAhp(source, 'relay-fork');
+  const room = openRoom(source);
+  commitAll(source, 'test: open room');
+  const receiver = path.join(temporary, 'receiver');
+  git(temporary, 'clone', source, receiver);
+  const channel = path.join(temporary, 'channel');
+  const env = { AHP_RELAY_SECRET: 'relay-test-secret-with-at-least-32-bytes' };
+
+  const remote = jsonAhp(source, ['conversation', 'send', room.room_id, 'From the source', '--from', 'codex', '--to', 'claude']).message;
+  const local = say(receiver, room, 'claude', 'From the receiver');
+  const envelope = jsonAhp(source, ['relay', 'prepare', remote.event_id], { env });
+  jsonAhp(source, ['relay', 'push', envelope.id, '--channel', channel], { env });
+  assert.equal(jsonAhp(receiver, ['relay', 'receive', '--as', 'claude', '--channel', channel], { env }).count, 1);
+  assert.equal(remote.sequence, local.sequence);
+  assert.deepEqual(jsonAhp(receiver, ['verify']).errors, []);
 });

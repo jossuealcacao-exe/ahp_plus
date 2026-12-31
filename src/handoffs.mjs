@@ -4,7 +4,7 @@ import { ID_PREFIXES, TERMINAL_STATUSES } from './constants.mjs';
 import { latestCheckpoint } from './checkpoints.mjs';
 import { portability } from './context.mjs';
 import { invariant } from './errors.mjs';
-import { makeId, now, readJson, walkJson, writeJsonExclusive } from './fs-utils.mjs';
+import { makeId, now, readJson, readJsonObjects, writeJsonExclusive } from './fs-utils.mjs';
 import { gitCommitRelation } from './git.mjs';
 import { seal, verifySeal } from './integrity.mjs';
 import { preflightWrite } from './preflight.mjs';
@@ -17,6 +17,7 @@ function handoffFile(repo, id) {
 
 export function createHandoff(input, options = {}) {
   invariant(options.to, '--to is required', { code: 'INVALID_ARGUMENT' });
+  // A handoff vouches for the whole state, so any damage in it stops one.
   const { repo } = preflightWrite(input, options, 'handoff');
   const records = allRecords(repo).map(({ record }) => record);
   const checkpoint = latestCheckpoint(repo, { session: options.session })?.checkpoint || null;
@@ -87,8 +88,7 @@ export function findHandoff(repoOrInput, id) {
   const repo = typeof repoOrInput === 'string' ? repository(repoOrInput) : repoOrInput;
   const direct = handoffFile(repo, id);
   if (readable(direct)) return { repo, file: direct, handoff: readJson(direct) };
-  for (const file of walkJson(repo.paths.handoffs)) {
-    const handoff = readJson(file);
+  for (const { file, value: handoff } of readJsonObjects(repo.paths.handoffs)) {
     if (handoff.id === id) return { repo, file, handoff };
   }
   return null;

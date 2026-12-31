@@ -1,7 +1,8 @@
 import { csv } from './args.mjs';
-import { continuityEvents, appendContinuityEvent } from './events.mjs';
+import { appendContinuityEvent, compareCausally, continuityEvents, openHeads } from './events.mjs';
 import { invariant } from './errors.mjs';
 import { makeId, safeSegment } from './fs-utils.mjs';
+import { causalParents } from './integrity.mjs';
 import { repository } from './state.mjs';
 
 const ROOM_PREFIX = 'conv-';
@@ -85,19 +86,30 @@ function messageView(event) {
     text: event.summary,
     created_at: event.created_at,
     parent_event_id: event.causal?.parent_event_id || null,
+    ...(event.causal?.merge_parents ? { merge_parent_event_ids: event.causal.merge_parents.map((parent) => parent.event_id) } : {}),
     transport_status: event.transport?.status || null,
   };
 }
 
-function roomMessages(repo, id) {
-  return continuityEvents(repo, { session: id, type: 'MESSAGE' }).map(({ event }) => event);
+function roomEvents(repo, id) {
+  return continuityEvents(repo, { session: id }).map(({ event }) => event).sort(compareCausally);
 }
 
-function messagesAfter(messages, after) {
-  if (!after) return messages;
-  const index = messages.findIndex((event) => event.id === after);
-  invariant(index >= 0, `Conversation event not found in this room: ${after}`, { code: 'NOT_FOUND', exitCode: 2 });
-  return messages.slice(index + 1);
+// What a reader had not seen: everything `after` does not descend from. A message written on another
+// branch can be older than `after` and still be new to them, so neither time nor position decides.
+function eventsAfter(events, after) {
+  if (!after) return events;
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const seen = new Set();
+  const pending = csv(after);
+  for (const id of pending) invariant(byId.has(id), `Conversation event not found in this room: ${id}`, { code: 'NOT_FOUND', exitCode: 2 });
+  while (pending.length) {
+    const id = pending.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    pending.push(...causalParents(byId.get(id)).map((parent) => parent.event_id));
+  }
+  return events.filter((event) => !seen.has(event.id));
 }
 
 export function openConversation(input = '.', options = {}) {
@@ -163,6 +175,7 @@ export function sendConversationMessage(input = '.', id, text, options = {}) {
     summary,
     session: room.room_id,
     correlation: room.room_id,
+    'merge-heads': true,
     from,
     to: recipients.join(','),
     actor: options.actor || from,
@@ -182,6 +195,7 @@ export function sendConversationMessage(input = '.', id, text, options = {}) {
     room_id: room.room_id,
     message: messageView(event),
     recipients,
+    ...(event.state_damage ? { state_damage: event.state_damage } : {}),
   };
 }
 
@@ -192,10 +206,12 @@ export function conversationInbox(input = '.', id, options = {}) {
   invariant(room.participants.includes(recipient), 'The inbox platform must be a participant in the conversation', {
     code: 'NOT_A_PARTICIPANT', details: { recipient, participants: room.participants },
   });
-  let events = messagesAfter(roomMessages(repo, room.room_id), options.after)
-    .filter((event) => event.from !== recipient && eventParticipants(event).includes(recipient));
+  const all = roomEvents(repo, room.room_id);
+  let events = eventsAfter(all, options.after)
+    .filter((event) => event.event_type === 'MESSAGE' && event.from !== recipient && eventParticipants(event).includes(recipient));
   const limit = Number(options.limit || 0);
-  if (limit > 0) events = events.slice(-limit);
+  const omitted = limit > 0 ? Math.max(0, events.length - limit) : 0;
+  if (omitted) events = events.slice(-limit);
   return {
     ok: true,
     status: events.length ? 'MESSAGES_AVAILABLE' : 'EMPTY',
@@ -204,6 +220,9 @@ export function conversationInbox(input = '.', id, options = {}) {
     recipient,
     count: events.length,
     messages: events.map(messageView),
+    // `next_after` moves past these too, so a reader has to know they exist.
+    ...(omitted ? { omitted_older_messages: omitted } : {}),
+    next_after: openHeads(all).map((event) => event.id).join(','),
   };
 }
 

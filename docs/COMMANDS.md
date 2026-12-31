@@ -45,6 +45,10 @@ lower positive value with `--max-budget-usd`.
 | `ahp conversation inbox conv-ID --for PLATFORM` | Read messages addressed to that participant. |
 | `ahp conversation wait conv-ID --for PLATFORM --timeout 60` | Explicitly wait for a new room message for up to five minutes. |
 
+Pass the `next_after` value of one read as `--after` in the next. It covers
+every open branch of the room, so a message merged later from another Git branch
+is still returned.
+
 Rooms are surfaced through MCP tools in each participant's own chat. They do
 not inject content into another IDE's native chat, wake an idle agent, or prove
 remote delivery. Relay or secure-network delivery remains a separate, verified

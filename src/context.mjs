@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TERMINAL_STATUSES } from './constants.mjs';
 import { checkpoints, latestCheckpoint } from './checkpoints.mjs';
-import { readJson, walkJson, writeTextAtomic } from './fs-utils.mjs';
+import { readJsonObjects, writeTextAtomic } from './fs-utils.mjs';
 import { allRecords } from './records.mjs';
 import { activeLocks } from './preflight.mjs';
 import { projectId, repository, stateRevision } from './state.mjs';
@@ -61,14 +61,14 @@ export function readiness(input = '.', options = {}) {
 }
 
 function handoffs(repo) {
-  return walkJson(repo.paths.handoffs)
-    .map((file) => readJson(file))
+  return readJsonObjects(repo.paths.handoffs)
+    .map(({ value }) => value)
     .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
 }
 
 function continuityEvents(repo) {
-  return walkJson(repo.paths.events)
-    .map((file) => readJson(file))
+  return readJsonObjects(repo.paths.events)
+    .map(({ value }) => value)
     .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
 }
 
@@ -108,6 +108,7 @@ export function status(input = '.') {
     latest_checkpoint: latest,
     effective_checkpoint: effective,
     active_locks: activeLocks(repo).map(({ lock }) => lock),
+    errors: verification.errors,
     warnings: verification.warnings,
   };
 }
@@ -118,6 +119,7 @@ export function projectContext(input = '.', options = {}) {
   const activeRecords = records.filter((record) => !TERMINAL_STATUSES.has(record.status));
   const latest = latestCheckpoint(repo, { session: options.session })?.checkpoint || null;
   const checkpoint = effectiveCheckpoint(repo, latest);
+  const verification = verifyRepository(input, { strict: false });
   return {
     protocol: 'AHP+',
     protocol_version: repo.manifest.protocol_version,
@@ -138,7 +140,8 @@ export function projectContext(input = '.', options = {}) {
     recent_handoffs: handoffs(repo).slice(0, Number(options['handoff-limit'] || 5)),
     recent_continuity_events: continuityEvents(repo).slice(0, Number(options['event-limit'] || 10)),
     active_locks: activeLocks(repo).map(({ lock }) => lock),
-    warnings: verifyRepository(input, { strict: false }).warnings,
+    errors: verification.errors,
+    warnings: verification.warnings,
   };
 }
 
@@ -184,6 +187,9 @@ export function contextMarkdown(context, options = {}) {
       break;
     }
     lines.push(next);
+  }
+  if (context.errors.length) {
+    lines.push('', '## Damaged state', '', ...context.errors.map((error) => `- ${error}`));
   }
   if (context.warnings.length) {
     lines.push('', '## Warnings', '', ...context.warnings.map((warning) => `- ${warning}`));

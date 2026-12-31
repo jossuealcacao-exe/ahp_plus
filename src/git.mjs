@@ -127,9 +127,14 @@ function digestWorkingTree(root, status, changedFiles, { excludeAhp = false } = 
   }
   for (const entry of selected.filter((item) => item.code === '??')) {
     const file = path.join(root, entry.path);
-    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      const content = fs.readFileSync(file);
       hash.update(entry.path);
-      hash.update(fs.readFileSync(file));
+      hash.update(content);
+    } catch (error) {
+      // Another agent's temporary file can be gone by the time it is read.
+      if (error.code !== 'ENOENT') throw error;
     }
   }
   return hash.digest('hex');

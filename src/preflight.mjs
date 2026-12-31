@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AhpError } from './errors.mjs';
-import { readJson, walkJson } from './fs-utils.mjs';
+import { readJsonObjects } from './fs-utils.mjs';
 import { repository, stateRevision } from './state.mjs';
-import { verifyRepository } from './validation.mjs';
+import { errorFile, isCoreError, verifyRepository } from './validation.mjs';
 
 function scopesOverlap(left, right) {
   return left === '*' || right === '*' || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
@@ -11,20 +11,37 @@ function scopesOverlap(left, right) {
 
 export function activeLocks(repositoryValue) {
   if (!fs.existsSync(repositoryValue.paths.locks)) return [];
-  return walkJson(repositoryValue.paths.locks)
-    .map((file) => ({ file, lock: readJson(file) }))
+  return readJsonObjects(repositoryValue.paths.locks)
+    .map(({ file, value: lock }) => ({ file, lock }))
     .filter(({ lock }) => Number.isFinite(Date.parse(lock.expires_at)) && Date.parse(lock.expires_at) > Date.now());
 }
 
-export function preflightWrite(input, options = {}, scope = 'state') {
+/** What a write that went ahead says about the damage it left alone; nothing when there is none. */
+export function damageNotice(damaged) {
+  return damaged.length
+    ? { state_damage: { files: damaged, action: 'This write did not depend on these files. Run `ahp project verify` and repair them.' } }
+    : {};
+}
+
+/**
+ * Checks everything a write must respect. `reads` says which state files this write depends on: an
+ * error in one of those stops it, and so does any core error or a damaged lock, which may be
+ * reserving anything. Without `reads`, every error stops it.
+ */
+export function preflightWrite(input, options = {}, scope = 'state', { reads = () => true } = {}) {
   const verification = verifyRepository(input, { strict: false });
-  if (!verification.ok) {
-    throw new AhpError(`AHP+ verification failed: ${verification.errors.join('; ')}`, {
+  const blocking = verification.errors.filter((error) => {
+    const file = errorFile(error);
+    return isCoreError(error) || file.startsWith('locks/') || reads(file);
+  });
+  if (blocking.length) {
+    throw new AhpError(`AHP+ verification failed: ${blocking.join('; ')}`, {
       code: 'INVALID_STATE',
       exitCode: 2,
       details: verification,
     });
   }
+  const damaged = [...new Set(verification.errors.map(errorFile))];
   if (verification.layout === 'legacy') {
     throw new AhpError('Legacy state is read-only. Run `ahp migrate --plan`.', {
       code: 'LEGACY_READ_ONLY',
@@ -64,7 +81,7 @@ export function preflightWrite(input, options = {}, scope = 'state') {
       { code: 'LOCK_CONFLICT', exitCode: 3 },
     );
   }
-  return { repo, verification, state_revision: stateRevision(repo) };
+  return { repo, verification, damaged, state_revision: stateRevision(repo) };
 }
 
 export function recordFile(repositoryValue, kind, id) {

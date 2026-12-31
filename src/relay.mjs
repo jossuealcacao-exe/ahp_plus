@@ -15,7 +15,7 @@ import {
   writeJsonAtomic,
   writeJsonExclusive,
 } from './fs-utils.mjs';
-import { seal, verifySeal } from './integrity.mjs';
+import { causalParents, seal, verifySeal } from './integrity.mjs';
 import { preflightWrite } from './preflight.mjs';
 import { projectId, repository } from './state.mjs';
 
@@ -294,12 +294,12 @@ function validateIncoming(repo, envelope, destination, secret) {
   invariant(envelope.message.to === destination, `Relay destination ${envelope.message.to} does not match receiver ${destination}`, { code: 'RECEIVER_MISMATCH', exitCode: 3 });
   const event = envelope.payload;
   invariant(event.project_id === projectId(repo), 'Relay payload project mismatch', { code: 'PROJECT_SCOPE_MISMATCH', exitCode: 2 });
-  if (event.causal?.parent_event_id) {
-    const parent = findContinuityEvent(repo, event.causal.parent_event_id)?.event || null;
-    invariant(parent && parent.integrity?.digest === event.causal.parent_fingerprint,
-      `Missing or mismatched causal parent ${event.causal.parent_event_id}`, {
+  for (const { event_id: parentId, fingerprint } of causalParents(event)) {
+    const parent = findContinuityEvent(repo, parentId)?.event || null;
+    invariant(parent && parent.integrity?.digest === fingerprint,
+      `Missing or mismatched causal parent ${parentId}`, {
         code: 'MISSING_CAUSAL_PARENT', exitCode: 3,
-        details: { parent_event_id: event.causal.parent_event_id, parent_fingerprint: event.causal.parent_fingerprint },
+        details: { parent_event_id: parentId, parent_fingerprint: fingerprint },
       });
   }
 }
@@ -360,14 +360,13 @@ export function pullRelayMessages(input, options = {}) {
   const directory = path.join(channelProjectRoot(repo, options), safeSegment(destination), 'messages');
   const received = [];
   const duplicates = [];
-  const pending = walkJson(directory).map((sourceFile) => ({ sourceFile, envelope: readJson(sourceFile) }));
+  const pending = walkJson(directory).map((sourceFile) => ({ sourceFile, envelope: readJson(sourceFile) }))
+    .sort((left, right) => Number(left.envelope.payload?.sequence || 0) - Number(right.envelope.payload?.sequence || 0));
   const ordered = [];
   while (pending.length) {
-    const readyIndex = pending.findIndex(({ envelope }) => {
-      const parentId = envelope.payload?.causal?.parent_event_id;
-      if (!parentId || findContinuityEvent(repo, parentId)) return true;
-      return !pending.some((candidate) => candidate.envelope.payload?.id === parentId);
-    });
+    const readyIndex = pending.findIndex(({ envelope }) => causalParents(envelope.payload).every(({ event_id: parentId }) => (
+      findContinuityEvent(repo, parentId) || !pending.some((candidate) => candidate.envelope.payload?.id === parentId)
+    )));
     invariant(readyIndex >= 0, 'Relay batch contains a causal cycle', { code: 'RELAY_CONFLICT', exitCode: 3 });
     ordered.push(pending.splice(readyIndex, 1)[0]);
   }
@@ -389,11 +388,10 @@ export function pullRelayMessages(input, options = {}) {
     } else {
       const sessionEvents = walkJson(path.join(repo.paths.events, safeSegment(event.session_id)))
         .map((file) => readJson(file));
-      const expectedSequence = sessionEvents.length
-        ? Math.max(...sessionEvents.map((candidate) => Number(candidate.sequence))) + 1
-        : 1;
-      invariant(event.sequence === expectedSequence,
-        `Relay event ${event.id} creates a session sequence gap; expected ${expectedSequence}, found ${event.sequence}`, {
+      // The receiver may have written meanwhile, so a sequence it already has is a branch, not an error.
+      const expectedSequence = Math.max(0, ...sessionEvents.map((candidate) => Number(candidate.sequence))) + 1;
+      invariant(event.sequence <= expectedSequence,
+        `Relay event ${event.id} creates a session sequence gap; expected at most ${expectedSequence}, found ${event.sequence}`, {
           code: 'MISSING_CAUSAL_HISTORY', exitCode: 3,
           details: { session_id: event.session_id, expected_sequence: expectedSequence, event_sequence: event.sequence },
         });

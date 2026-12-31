@@ -16,8 +16,9 @@ import {
   STATUS_BY_KIND,
 } from './constants.mjs';
 import { canonicalJson, digestObject } from './canonical-json.mjs';
-import { readJson, relativeUnix, walkFiles, walkJson } from './fs-utils.mjs';
+import { isJsonObject, readJson, relativeUnix, walkFiles, walkJson } from './fs-utils.mjs';
 import { gitCommitRelation, gitState } from './git.mjs';
+import { causalParents } from './integrity.mjs';
 import { resolveRepository, statePaths } from './root.mjs';
 
 // Each token must start at a boundary: `work-detail-desktop-scrolled.png` contains
@@ -137,6 +138,10 @@ function validateContinuityEvent(event, file, errors) {
   }
   if (!CONTINUITY_TRANSPORT_STATUSES.includes(event.transport?.status)) errors.push(`${file}: invalid transport status ${event.transport?.status}`);
   if (!Array.isArray(event.limitations)) errors.push(`${file}: limitations must be an array`);
+  const merged = event.causal?.merge_parents;
+  if (merged !== undefined && !(Array.isArray(merged) && merged.every((parent) => parent?.event_id && parent?.fingerprint))) {
+    errors.push(`${file}: merge_parents must list event_id and fingerprint pairs`);
+  }
   validateActor(event.actor, file, errors);
   validateIntegrity(event, file, errors);
 }
@@ -283,13 +288,40 @@ export function containsSecret(text) {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const SECRET_FOUND = 'possible secret detected';
+const CORE_FILES = new Set(['manifest.json', 'state/project.json']);
+
+/** The state file an error names, or null when it is about the project as a whole. */
+export function errorFile(error) {
+  return /^([^:]*?\.(?:json|md|patch))(?=[.:])/.exec(error)?.[1] || null;
+}
+
+/** An error no write may go past: the project's own identity or state, or a possible secret. */
+export function isCoreError(error) {
+  const file = errorFile(error);
+  return !file || CORE_FILES.has(file) || error.endsWith(SECRET_FOUND);
+}
+
+function readDocument(file, relative, errors) {
+  let value;
+  try {
+    value = readJson(file);
+  } catch {
+    errors.push(`${relative}: invalid JSON`);
+    return null;
+  }
+  if (isJsonObject(value)) return value;
+  errors.push(`${relative}: must be a JSON object`);
+  return null;
+}
+
 function scanSecrets(stateRoot, errors) {
   for (const file of walkFiles(stateRoot)) {
     if (!file.endsWith('.json') && !file.endsWith('.md') && !file.endsWith('.patch')) continue;
     const text = fs.readFileSync(file, 'utf8');
     for (const pattern of SECRET_PATTERNS) {
       if (pattern.test(text)) {
-        errors.push(`${relativeUnix(stateRoot, file)}: possible secret detected`);
+        errors.push(`${relativeUnix(stateRoot, file)}: ${SECRET_FOUND}`);
         break;
       }
     }
@@ -359,19 +391,21 @@ export function verifyRepository(input = '.', options = {}) {
   ];
   for (const file of recordFiles) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const record = readJson(file);
+    const record = readDocument(file, relative, errors);
+    if (!record) continue;
     validateRecord(record, relative, errors, warnings);
     if (record.project_id && record.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (record.id) {
       if (ids.has(record.id)) errors.push(`${relative}: duplicate ID also in ${ids.get(record.id)}`);
       else ids.set(record.id, relative);
     }
-    for (const reference of record.source_refs || []) references.push({ file: relative, reference });
+    for (const reference of Array.isArray(record.source_refs) ? record.source_refs : []) references.push({ file: relative, reference });
   }
 
   for (const file of walkJson(paths.sessions)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const checkpoint = readJson(file);
+    const checkpoint = readDocument(file, relative, errors);
+    if (!checkpoint) continue;
     validateCheckpoint(checkpoint, relative, errors);
     if (checkpoint.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (checkpoint.id) {
@@ -382,7 +416,8 @@ export function verifyRepository(input = '.', options = {}) {
 
   for (const file of walkJson(paths.handoffs)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const handoff = readJson(file);
+    const handoff = readDocument(file, relative, errors);
+    if (!handoff) continue;
     validateHandoff(handoff, relative, errors);
     if (handoff.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (handoff.id) {
@@ -394,7 +429,8 @@ export function verifyRepository(input = '.', options = {}) {
   const deviceIdentities = new Map();
   for (const file of walkJson(paths.identitiesDevices)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const identity = readJson(file);
+    const identity = readDocument(file, relative, errors);
+    if (!identity) continue;
     validateDeviceIdentity(identity, relative, errors);
     if (identity.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (identity.id) {
@@ -407,7 +443,8 @@ export function verifyRepository(input = '.', options = {}) {
   const secureEnvelopes = new Map();
   for (const file of [...walkJson(paths.secureOutbox), ...walkJson(paths.secureInbox)]) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const envelope = readJson(file);
+    const envelope = readDocument(file, relative, errors);
+    if (!envelope) continue;
     validateSecureEnvelope(envelope, relative, errors, deviceIdentities);
     if (envelope.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     const prior = secureEnvelopes.get(envelope.id);
@@ -416,16 +453,17 @@ export function verifyRepository(input = '.', options = {}) {
   }
   for (const file of walkJson(paths.secureReceipts)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const receipt = readJson(file);
+    const receipt = readDocument(file, relative, errors);
+    if (!receipt) continue;
     validateSecureReceipt(receipt, relative, errors, deviceIdentities, secureEnvelopes);
     if (receipt.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
   }
 
   const events = new Map();
-  const sessionSequences = new Map();
   for (const file of walkJson(paths.events)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const event = readJson(file);
+    const event = readDocument(file, relative, errors);
+    if (!event) continue;
     validateContinuityEvent(event, relative, errors);
     if (event.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (event.id) {
@@ -433,24 +471,22 @@ export function verifyRepository(input = '.', options = {}) {
       else ids.set(event.id, relative);
       events.set(event.id, { event, relative });
     }
-    const sequenceKey = `${event.session_id}:${event.sequence}`;
-    if (sessionSequences.has(sequenceKey)) errors.push(`${relative}: duplicate session sequence also in ${sessionSequences.get(sequenceKey)}`);
-    else sessionSequences.set(sequenceKey, relative);
-    for (const reference of event.observation?.evidence_refs || []) references.push({ file: relative, reference });
+    for (const reference of Array.isArray(event.observation?.evidence_refs) ? event.observation.evidence_refs : []) references.push({ file: relative, reference });
   }
   for (const { event, relative } of events.values()) {
-    const parentId = event.causal?.parent_event_id;
-    if (!parentId) continue;
-    const parent = events.get(parentId)?.event;
-    if (!parent) errors.push(`${relative}: missing causal parent ${parentId}`);
-    else if (parent.integrity?.digest !== event.causal?.parent_fingerprint) errors.push(`${relative}: causal parent fingerprint mismatch`);
-    else if (parent.session_id === event.session_id && Number(parent.sequence) >= Number(event.sequence)) errors.push(`${relative}: causal parent sequence must precede child sequence`);
+    for (const { event_id: parentId, fingerprint } of causalParents(event)) {
+      const parent = events.get(parentId)?.event;
+      if (!parent) errors.push(`${relative}: missing causal parent ${parentId}`);
+      else if (parent.integrity?.digest !== fingerprint) errors.push(`${relative}: causal parent fingerprint mismatch`);
+      else if (parent.session_id === event.session_id && Number(parent.sequence) >= Number(event.sequence)) errors.push(`${relative}: causal parent sequence must precede child sequence`);
+    }
   }
 
   const relayEnvelopes = new Map();
   for (const file of [...walkJson(paths.relayOutbox), ...walkJson(paths.relayInbox)]) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const envelope = readJson(file);
+    const envelope = readDocument(file, relative, errors);
+    if (!envelope) continue;
     validateRelayEnvelope(envelope, relative, errors);
     if (envelope.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     const prior = relayEnvelopes.get(envelope.id);
@@ -468,7 +504,8 @@ export function verifyRepository(input = '.', options = {}) {
 
   for (const file of walkJson(paths.relayReceipts)) {
     const relative = relativeUnix(resolved.stateRoot, file);
-    const receipt = readJson(file);
+    const receipt = readDocument(file, relative, errors);
+    if (!receipt) continue;
     validateRelayReceipt(receipt, relative, errors);
     if (receipt.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (receipt.id) {
@@ -491,14 +528,21 @@ export function verifyRepository(input = '.', options = {}) {
     values.push({ sequence: Number(event.sequence), relative });
     sequencesBySession.set(event.session_id, values);
   }
+  // Two agents that wrote at the same time, or on two branches, share a sequence: neither saw the
+  // other, and the parents above say so. A number nobody holds is still a missing event.
   for (const values of sequencesBySession.values()) {
     values.sort((left, right) => left.sequence - right.sequence);
     values.forEach((value, index) => {
-      if (value.sequence !== index + 1) errors.push(`${value.relative}: session sequence gap; expected ${index + 1}, found ${value.sequence}`);
+      const previous = index ? values[index - 1].sequence : 0;
+      if (value.sequence > previous + 1) errors.push(`${value.relative}: session sequence gap; expected ${previous + 1}, found ${value.sequence}`);
     });
   }
 
-  for (const file of walkJson(paths.locks)) validateLock(readJson(file), relativeUnix(resolved.stateRoot, file), errors, warnings);
+  for (const file of walkJson(paths.locks)) {
+    const relative = relativeUnix(resolved.stateRoot, file);
+    const lock = readDocument(file, relative, errors);
+    if (lock) validateLock(lock, relative, errors, warnings);
+  }
   for (const { file, reference } of references) {
     if (typeof reference !== 'string' || !/^(DEC|TASK|BUG|RISK|QA|REQ|EVD|CHK|HOF)-/.test(reference)) continue;
     if (!ids.has(reference)) warnings.push(`${file}: unresolved source_ref ${reference}`);

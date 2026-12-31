@@ -9,15 +9,15 @@ import {
   PROTOCOL_VERSION,
 } from './constants.mjs';
 import { invariant } from './errors.mjs';
-import { makeId, now, readJson, relativeUnix, safeSegment, walkJson, writeJsonExclusive } from './fs-utils.mjs';
-import { seal, verifySeal } from './integrity.mjs';
-import { preflightWrite } from './preflight.mjs';
+import { makeId, now, readJsonObjects, relativeUnix, safeSegment, writeJsonExclusive } from './fs-utils.mjs';
+import { causalParents, seal, verifySeal } from './integrity.mjs';
+import { damageNotice, preflightWrite } from './preflight.mjs';
 import { actorFrom } from './records.mjs';
 import { projectId, repository } from './state.mjs';
 
 export function continuityEvents(repoOrInput = '.', options = {}) {
   const repo = typeof repoOrInput === 'string' ? repository(repoOrInput) : repoOrInput;
-  let values = walkJson(repo.paths.events).map((file) => ({ file, event: readJson(file) }));
+  let values = readJsonObjects(repo.paths.events).map(({ file, value: event }) => ({ file, event }));
   if (options.session) values = values.filter(({ event }) => event.session_id === options.session);
   if (options.type) values = values.filter(({ event }) => event.event_type === options.type);
   if (options.from) values = values.filter(({ event }) => event.from === options.from);
@@ -28,6 +28,19 @@ export function continuityEvents(repoOrInput = '.', options = {}) {
   });
   const limit = Number(options.limit || 0);
   return limit > 0 ? values.slice(-limit) : values;
+}
+
+/** Order inside one session: a child always comes after its parents, whatever each clock said. */
+export function compareCausally(left, right) {
+  return Number(left.sequence || 0) - Number(right.sequence || 0)
+    || String(left.created_at).localeCompare(String(right.created_at))
+    || String(left.id).localeCompare(String(right.id));
+}
+
+/** The events no other event follows yet. More than one means the session has open branches. */
+export function openHeads(events) {
+  const followed = new Set(events.flatMap((event) => causalParents(event).map((parent) => parent.event_id)));
+  return events.filter((event) => !followed.has(event.id));
 }
 
 export function findContinuityEvent(repoOrInput, id) {
@@ -54,19 +67,25 @@ export function appendContinuityEvent(input, options = {}) {
   invariant(options.summary, '--summary is required', { code: 'INVALID_ARGUMENT' });
   const type = eventType(options.type);
   const owner = options.actor || 'AI agent';
-  const { repo } = preflightWrite(input, { ...options, actor: owner }, 'continuity:event');
+  const sessionId = safeSegment(options.session || `${options.platform || 'generic'}-${owner}`);
+  const { repo, damaged } = preflightWrite(input, { ...options, actor: owner }, 'continuity:event', {
+    reads: (file) => file.startsWith(`events/${sessionId}/`) || Boolean(options.parent && file.endsWith(`/${options.parent}.json`)),
+  });
   invariant(CONTINUITY_EVENT_PROTOCOL_VERSIONS.includes(repo.manifest.protocol_version), `Continuity Events require protocol 1.2.0 or newer; current project is ${repo.manifest.protocol_version}. Run \`ahp upgrade . --plan\`.`, {
     code: 'PROTOCOL_UPGRADE_REQUIRED', exitCode: 2, details: { current: repo.manifest.protocol_version, required: CONTINUITY_EVENT_PROTOCOL_VERSIONS },
   });
-  const sessionId = safeSegment(options.session || `${options.platform || 'generic'}-${owner}`);
-  const sessionEvents = continuityEvents(repo, { session: sessionId });
-  const latest = sessionEvents.at(-1)?.event || null;
+  const sessionEvents = continuityEvents(repo, { session: sessionId }).map(({ event }) => event).sort(compareCausally);
+  const latest = sessionEvents.at(-1) || null;
   const parent = options.parent === false
     ? null
     : options.parent
       ? findContinuityEvent(repo, String(options.parent))?.event || null
       : latest;
   if (options.parent) invariant(parent, `Parent continuity event not found: ${options.parent}`, { code: 'NOT_FOUND', exitCode: 2 });
+  const mergeParents = options['merge-heads']
+    ? openHeads(sessionEvents).filter((event) => event.id !== parent?.id)
+      .map((event) => ({ event_id: event.id, fingerprint: event.integrity.digest }))
+    : [];
   const transportStatus = String(options.transport || 'LOCAL_CAPTURED').toUpperCase();
   invariant(CONTINUITY_TRANSPORT_STATUSES.includes(transportStatus), `Invalid continuity transport status ${transportStatus}. Allowed values: ${CONTINUITY_TRANSPORT_STATUSES.join(', ')}`, {
     code: 'INVALID_TRANSPORT_STATUS', details: { value: transportStatus, allowed: CONTINUITY_TRANSPORT_STATUSES },
@@ -100,6 +119,7 @@ export function appendContinuityEvent(input, options = {}) {
     causal: {
       parent_event_id: parent?.id || null,
       parent_fingerprint: parent?.integrity?.digest || null,
+      ...(mergeParents.length ? { merge_parents: mergeParents } : {}),
     },
     intent: {
       requested: String(options.requested || ''),
@@ -136,6 +156,7 @@ export function appendContinuityEvent(input, options = {}) {
     ...value,
     fingerprint: value.integrity.digest,
     file: relativeUnix(repo.repoRoot, file),
+    ...damageNotice(damaged),
   };
 }
 
@@ -143,12 +164,9 @@ export function inspectContinuityEvent(input, id) {
   const repo = repository(input);
   const hit = findContinuityEvent(repo, id);
   invariant(hit, `Continuity event not found: ${id}`, { code: 'NOT_FOUND', exitCode: 2 });
-  const parent = hit.event.causal?.parent_event_id
-    ? findContinuityEvent(repo, hit.event.causal.parent_event_id)?.event || null
-    : null;
-  const parentMatches = !hit.event.causal?.parent_event_id || Boolean(
-    parent && parent.integrity?.digest === hit.event.causal.parent_fingerprint,
-  );
+  const parentMatches = causalParents(hit.event).every(({ event_id: parentId, fingerprint }) => (
+    findContinuityEvent(repo, parentId)?.event.integrity?.digest === fingerprint
+  ));
   return {
     ok: verifySeal(hit.event) && parentMatches,
     event_id: id,

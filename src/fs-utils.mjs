@@ -45,13 +45,29 @@ export function writeJsonAtomic(file, value) {
   writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+// The file appears complete or not at all, so another agent never reads half of it. A hard link is
+// the one step that is both atomic and refuses to overwrite; a file system without them gets a
+// plain exclusive write.
+function createExclusive(file, content) {
+  const temporary = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(5).toString('hex')}.tmp`,
+  );
+  try {
+    fs.writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' });
+    fs.linkSync(temporary, file);
+  } catch (error) {
+    if (error.syscall !== 'link' || error.code === 'EEXIST') throw error;
+    fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
 export function writeJsonExclusive(file, value) {
   ensureDirectory(path.dirname(file));
   try {
-    fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, {
-      encoding: 'utf8',
-      flag: 'wx',
-    });
+    createExclusive(file, `${JSON.stringify(value, null, 2)}\n`);
   } catch (error) {
     if (error.code === 'EEXIST') {
       throw new AhpError(`Refusing to overwrite existing file ${file}`, {
@@ -74,6 +90,22 @@ export function walkFiles(directory) {
 
 export function walkJson(directory) {
   return walkFiles(directory).filter((file) => file.endsWith('.json'));
+}
+
+/** Every readable JSON object under a directory. A damaged file is left for `verify` to report. */
+export function readJsonObjects(directory) {
+  return walkJson(directory).flatMap((file) => {
+    try {
+      const value = readJson(file);
+      return isJsonObject(value) ? [{ file, value }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+export function isJsonObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function isWithin(parent, child) {

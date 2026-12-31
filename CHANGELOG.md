@@ -2,8 +2,26 @@
 
 ## Unreleased
 
-Documentation and project-state maintenance only. Protocol 1.4.0, the schemas,
-and the CLI version are unchanged.
+For 1.5.0. A 1.4.x CLI still rejects a session that has branches, so everyone
+who shares a project needs to update before relying on this.
+
+- Keep a session valid when two branches, or two agents at once, write to it.
+  Before, merging them left duplicate sequence numbers, and every later write
+  failed with `INVALID_STATE`. Projects already in that state become valid
+  without edits. A missing event is still an error.
+- Join the branches of a room with its next message, through the new optional
+  `causal.merge_parents`.
+- Return messages that arrive from another branch in `conversation inbox` and
+  `conversation wait --after`, even when they are older than the event given.
+  Results include `next_after`, the value to pass on the next read.
+- Accept a relayed event when the receiver wrote to the same session meanwhile.
+- Let a write proceed when it does not depend on a damaged file, and name the
+  file in `state_damage`. Handoffs still require undamaged state, and a damaged
+  manifest, project state or lock, or a possible secret, still stops everything.
+- List damaged files in `ahp status` and `ahp context` instead of failing.
+- Write new state files in one step, so another agent never reads half of one.
+
+Documentation:
 
 - Mark `SPECIFICATION.md` as the stable 1.4.0 specification and state that CLI
   patch releases must not change protocol semantics or schema versions.

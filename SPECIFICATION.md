@@ -389,3 +389,38 @@ Core conformance requires:
 - Passing the published conformance fixtures.
 
 See `docs/CONFORMANCE.md`.
+
+## 19. Draft amendments for 1.5
+
+This section is not part of the stable 1.4.0 specification. It describes
+behavior on the development branch that a 1.4.x CLI does not accept, so it MUST
+ship in a minor release.
+
+### 19.1 Branched sessions
+
+1. `sequence` is a position in the causal order, not a unique number. Events
+   written concurrently, or on separate Git branches, MAY share a sequence. A
+   shared sequence MUST NOT be reported as an error.
+2. An event's sequence MUST be greater than that of each of its parents in the
+   same session. A sequence that no event holds, below the highest one, MUST be
+   reported as a missing event.
+3. An event MAY list further predecessors in `causal.merge_parents`, each with
+   `event_id` and `fingerprint`. They MUST be verified like the parent. A room
+   message SHOULD name every event that no other event follows yet, which joins
+   the branches again.
+4. An inbox read `after` one or more events MUST return every matching message
+   those events do not descend from, even when its timestamp is older. The
+   response's `next_after` names the current branch ends for the next read.
+5. A relay receiver MUST accept an event whose parents it holds when its
+   sequence is already taken, and MUST refuse one that leaves a gap.
+
+### 19.2 Damaged state
+
+1. Verification MUST report every damaged state file, and strict verification
+   MUST fail while one exists.
+2. An error in the manifest, the project state or a lock, an error that names no
+   file, and a possible secret MUST stop every write.
+3. Any other error MUST stop a write that depends on the damaged file: an event
+   in the same session, the record being closed or superseded, and any handoff,
+   relay, identity, adapter, lock or upgrade operation. Other writes MAY proceed
+   and MUST name the damaged files in their result.
