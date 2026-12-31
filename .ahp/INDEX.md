@@ -4,16 +4,17 @@
 - Phase: VERIFIED
 - Objective: Deliver AHP+ 1.4 simple setup, bounded live Codex-Claude consultation, and device-authenticated encrypted relay
 - Confidence: VERIFIED
-- Git branch: claude/jolly-darwin-udrw0y
-- Git commit: 988a89acd64e28acb4ccf50009559f6dce6decce
+- Git branch: claude/integrate-1.4.3
+- Git commit: aca20304f832a661ec1775ddd87b0ae443261a7c
 - Working tree: DIRTY
-- Portability: PUSH_REQUIRED — AHP+ state has uncommitted changes.
-- State revision: 0cacfdd826b76b2099ebb7e134f85229ed143f8582b8602757c7adc753b71245
-- Next action: Commit the 1.4.0 specification maintenance on claude/jolly-darwin-udrw0y, then merge into main with owner authority; no protocol or CLI version change is planned.
+- Portability: LOCAL_ONLY — Project working-tree changes are not transported by Git.
+- State revision: 804afd4202edc56285259549d86e0fee0b84ee44d21b19721a0659311610e7d7
+- Next action: With owner authority, push the 1.4.3 integration to main, confirm the CI matrix, then tag v1.4.3 at 43d222a, the commit that matches the npm package.
 
 ## Blockers
 
-- None.
+- 1.4.3 is on npm but its commits and v1.4.3 tag are not on GitHub
+- CI matrix has not run on 1.4.3
 
 ## Latest checkpoint
 
