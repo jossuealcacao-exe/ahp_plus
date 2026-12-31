@@ -19,6 +19,16 @@ who shares a project needs to update before relying on this.
   file in `state_damage`. Handoffs still require undamaged state, and a damaged
   manifest, project state or lock, or a possible secret, still stops everything.
 - List damaged files in `ahp status` and `ahp context` instead of failing.
+- Seal decisions when they are accepted, and report an accepted decision that was
+  edited by hand. Decisions without a seal stay valid; an edit to one is
+  reported until it is committed.
+- Require existing evidence to mark project state or a record as `VERIFIED`
+  (`ahp project state --confidence VERIFIED --evidence EVD-ID`), to pass QA, and
+  for `EXECUTED` or `VERIFIED` events. Claims already stored stay valid and
+  appear under `notices`.
+- `ahp setup` on a project that already has AHP+ no longer exits with an error
+  because the project has newer commits or a damaged note. It lists them under
+  `attention`.
 - Write new state files in one step, so another agent never reads half of one.
 
 Documentation:

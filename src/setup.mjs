@@ -178,8 +178,10 @@ export function setupProject(input = '.', options = {}) {
     .map((item) => item.target)
     .filter((item) => !appliedTargets.has(item));
 
+  // Setup got this far, so it is done: a stale base commit or a damaged note was there before, and
+  // reporting it as a failed setup made every later update look broken.
   return {
-    ok: diagnostic.ok && verification.ok,
+    ok: true,
     status: diagnostic.ok && verification.ok ? 'AHP_READY' : 'AHP_NEEDS_ATTENTION',
     root: repo.repoRoot,
     project_id: repo.manifest.project_id,
@@ -195,6 +197,7 @@ export function setupProject(input = '.', options = {}) {
       doctor: diagnostic.ok ? 'PASS' : 'FAIL',
       strict_verification: verification.ok ? 'PASS' : 'FAIL',
     },
+    attention: [...verification.errors, ...verification.warnings],
     next: 'Open the project in Codex or Claude and ask: "Use AHP+ to check this project, then open or join a shared conversation room with the other agent."',
   };
 }

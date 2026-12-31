@@ -421,6 +421,30 @@ ship in a minor release.
 2. An error in the manifest, the project state or a lock, an error that names no
    file, and a possible secret MUST stop every write.
 3. Any other error MUST stop a write that depends on the damaged file: an event
-   in the same session, the record being closed or superseded, and any handoff,
-   relay, identity, adapter, lock or upgrade operation. Other writes MAY proceed
-   and MUST name the damaged files in their result.
+   in the same session, the record being closed or superseded, a new device
+   identity when an identity is damaged, and any handoff, relay or lock
+   operation. Other writes MAY proceed and MUST name the damaged files in their
+   result.
+4. Setup MUST report success when it completed, and list the errors and warnings
+   the project already had separately.
+
+### 19.3 Accepted decisions
+
+1. An implementation MUST seal a decision it writes as `ACCEPTED`, with the
+   integrity envelope of section 13. A sealed decision that no longer matches its
+   digest is an error.
+2. An accepted decision without a seal is valid: earlier versions and other
+   programs write them.
+3. A difference between an accepted decision in the working tree and the same
+   file at HEAD is an error, sealed or not. For an unsealed decision, that
+   protection ends once the edit is committed.
+
+### 19.4 Evidence for `VERIFIED`
+
+1. A write that sets the project phase or confidence, or a record's status or
+   confidence, to `VERIFIED` MUST name one or more evidence records that exist
+   and are not `INVALIDATED`. Evidence records themselves are exempt. The same
+   holds for a `PASS` QA record and an `EXECUTED` or `VERIFIED` event.
+2. Project state keeps those IDs in `evidence_refs`.
+3. A `VERIFIED` claim already stored without evidence stays valid. Verification
+   MUST list it as a notice, which does not affect strict conformance.

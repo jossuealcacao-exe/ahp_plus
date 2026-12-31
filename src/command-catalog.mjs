@@ -19,7 +19,7 @@ const CATEGORIES = Object.freeze([
       'ahp project verify [path] --strict',
       'ahp project doctor [path] [--diagnose-git]',
       'ahp project ready [path] [--platform PLATFORM]',
-      'ahp project state [path] [--phase PHASE --next-action TEXT --accept-head]',
+      'ahp project state [path] [--phase PHASE --confidence LEVEL --evidence EVD-ID --next-action TEXT --accept-head]',
       'ahp project root [path]',
       'ahp project upgrade [path] --plan|--apply',
     ],

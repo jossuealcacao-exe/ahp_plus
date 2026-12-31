@@ -1196,3 +1196,91 @@ test('relay delivers a message to a receiver that wrote in the same session mean
   assert.equal(remote.sequence, local.sequence);
   assert.deepEqual(jsonAhp(receiver, ['verify']).errors, []);
 });
+
+test('an accepted decision edited by hand is reported, before and after the edit is committed', (context) => {
+  const temporary = temporaryDirectory('ahp-edited-decision-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  initializeAhp(repo, 'edited-decision');
+  const accept = ['--status', 'ACCEPTED', '--confidence', 'USER_CONFIRMED'];
+  const sealed = jsonAhp(repo, ['record', 'decision', '--title', 'Price is 12', ...accept]);
+  const proposed = jsonAhp(repo, ['record', 'decision', '--title', 'Maybe 15']);
+  // A note another program writes without a seal, as MADRE's agents do.
+  const { integrity, file: _file, ...plain } = sealed;
+  assert.match(integrity.digest, /^[a-f0-9]{64}$/);
+  const unsealedFile = path.join(repo, '.ahp/records/decisions/DEC-20261231-7F3A9C2E.json');
+  fs.writeFileSync(unsealedFile, JSON.stringify({ ...plain, id: 'DEC-20261231-7F3A9C2E' }));
+  commitAll(repo, 'test: decisions');
+  assert.deepEqual(jsonAhp(repo, ['verify']).errors, []);
+
+  const edit = (file, change) => fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...change }));
+  const errors = () => jsonAhp(repo, ['verify'], { expect: 2 }).errors.join('\n');
+  const sealedFile = path.join(repo, sealed.file);
+
+  edit(unsealedFile, { title: 'Price is 99' });
+  assert.match(errors(), /DEC-20261231-7F3A9C2E\.json: accepted decision was edited/);
+  git(repo, 'restore', '.ahp');
+  edit(sealedFile, { title: 'Price is 99', integrity: undefined });
+  assert.match(errors(), /accepted decision was edited/, 'removing the seal does not hide the edit');
+  assert.match(runAhp(repo, ['supersede', sealed.id, '--title', 'Price is 13'], { expect: 2 }).stderr, /INVALID_STATE/);
+  git(repo, 'restore', '.ahp');
+
+  // Same content in another layout, and a proposal that gets accepted, are not edits.
+  edit(unsealedFile, {});
+  edit(path.join(repo, proposed.file), { status: 'ACCEPTED', confidence: 'USER_CONFIRMED' });
+  assert.deepEqual(jsonAhp(repo, ['verify']).errors, []);
+
+  edit(sealedFile, { title: 'Price is 99' });
+  commitAll(repo, 'test: edit a decision');
+  assert.match(errors(), /integrity digest mismatch/);
+});
+
+test('VERIFIED needs evidence that exists', (context) => {
+  const temporary = temporaryDirectory('ahp-verified-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  runAhp(repo, ['init', '--owner', 'T', '--confidence', 'VERIFIED'], { expect: 1 });
+  assert.equal(fs.existsSync(path.join(repo, '.ahp/manifest.json')), false);
+  initializeAhp(repo, 'verified-evidence');
+  const missing = 'EVD-20260101-AAAAAAAA';
+  for (const refused of [
+    ['set-state', '--confidence', 'VERIFIED'],
+    ['set-state', '--phase', 'VERIFIED', '--evidence', missing],
+    ['record', 'task', '--title', 'T', '--confidence', 'VERIFIED'],
+    ['record', 'bug', '--title', 'T', '--status', 'VERIFIED', '--source', missing],
+    ['record', 'qa', '--title', 'T', '--status', 'PASS', '--source', missing],
+    ['event', 'append', '--type', 'ACTION', '--summary', 'T', '--status', 'EXECUTED', '--evidence', missing],
+  ]) assert.match(runAhp(repo, refused, { expect: 1 }).stderr, /MISSING_EVIDENCE/, refused.join(' '));
+
+  const evidence = jsonAhp(repo, ['record', 'evidence', '--title', 'E', '--type', 'test', '--locator', 'npm test', '--result', 'PASS']);
+  assert.deepEqual(jsonAhp(repo, ['set-state', '--phase', 'VERIFIED', '--evidence', evidence.id]).evidence_refs, [evidence.id]);
+  assert.deepEqual(jsonAhp(repo, ['set-state', '--next-action', 'Next']).evidence_refs, [evidence.id]);
+  jsonAhp(repo, ['record', 'task', '--title', 'T', '--confidence', 'VERIFIED', '--source', evidence.id]);
+  assert.deepEqual(jsonAhp(repo, ['verify']).notices, []);
+  assert.equal(jsonAhp(repo, ['set-state', '--phase', 'IN_PROGRESS']).evidence_refs, undefined);
+
+  // State that already claimed it before this rule stays valid, and says so.
+  const stateFile = path.join(repo, '.ahp/state/project.json');
+  fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), confidence: 'VERIFIED' }));
+  const older = jsonAhp(repo, ['verify', '--strict']);
+  assert.equal(older.ok, true);
+  assert.deepEqual(older.notices, ['state/project.json: VERIFIED without evidence']);
+});
+
+test('setup run again succeeds after ordinary commits and with a damaged note', (context) => {
+  const temporary = temporaryDirectory('ahp-setup-again-');
+  context.after(() => removeTemporary(temporary));
+  const repo = createGitRepository(path.join(temporary, 'project'));
+  const setup = ['setup', '--platforms', 'codex,claude', '--no-install', '--no-identity', '--owner', 'T'];
+  assert.equal(jsonAhp(repo, setup).status, 'AHP_READY');
+  commitAll(repo, 'test: setup');
+  fs.writeFileSync(path.join(repo, 'work.txt'), 'ordinary work\n');
+  commitAll(repo, 'test: ordinary work');
+  const stale = jsonAhp(repo, setup);
+  assert.equal(stale.status, 'AHP_NEEDS_ATTENTION');
+  assert.match(stale.attention.join('\n'), /base_commit is stale/);
+
+  fs.mkdirSync(path.join(repo, '.ahp/records/decisions'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.ahp/records/decisions/DEC-20261231-7F3A9C2E.json'), '{"title":"half a note"}');
+  assert.match(jsonAhp(repo, setup).attention.join('\n'), /DEC-20261231-7F3A9C2E\.json: missing/);
+});

@@ -44,6 +44,10 @@
     "source_refs": { "type": "array", "items": { "type": "string" } },
     "base_commit": { "type": ["string", "null"] },
     "tags": { "type": "array", "items": { "type": "string" } },
+    "integrity": {
+      "type": "object",
+      "required": ["algorithm", "canonicalization", "digest"]
+    },
     "evidence_type": { "enum": ["file", "command", "test", "commit", "url", "user_confirmation", "artifact", "screenshot"] },
     "locator": { "type": "string" },
     "result": {},

@@ -119,7 +119,7 @@ const COMMAND_OPTIONS = Object.freeze({
   brief: ['budget', 'json', 'session', 'project', 'limit', 'handoff-limit', 'event-limit'],
   history: ['session', 'project'],
   checkpoint: ['summary', 'session', 'next-action', 'objective', 'files', 'validations', 'blockers', ...ACTOR_OPTIONS, ...WRITE_OPTIONS],
-  'set-state': ['phase', 'objective', 'next-action', 'confidence', 'blockers', 'accept-head', ...WRITE_OPTIONS],
+  'set-state': ['phase', 'objective', 'next-action', 'confidence', 'evidence', 'blockers', 'accept-head', ...WRITE_OPTIONS],
   record: ['title', 'description', 'status', 'confidence', 'source', 'tags', 'type', 'locator', 'result', 'limitations', 'sha256', 'exit-code', 'observed-at', 'project', ...ACTOR_OPTIONS, ...WRITE_OPTIONS],
   list: ['status', 'active'],
   close: ['status', 'reason', ...ACTOR_OPTIONS, ...WRITE_OPTIONS],

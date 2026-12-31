@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
 } from './constants.mjs';
 import { invariant } from './errors.mjs';
+import { requireEvidence } from './evidence.mjs';
 import { makeId, now, readJsonObjects, relativeUnix, safeSegment, writeJsonExclusive } from './fs-utils.mjs';
 import { causalParents, seal, verifySeal } from './integrity.mjs';
 import { damageNotice, preflightWrite } from './preflight.mjs';
@@ -96,10 +97,7 @@ export function appendContinuityEvent(input, options = {}) {
   const evidenceRefs = csv(options.evidence);
   const observedStatus = actionStatus(options.status);
   if (['EXECUTED', 'VERIFIED'].includes(observedStatus)) {
-    invariant(evidenceRefs.length > 0 && evidenceRefs.every((reference) => reference.startsWith('EVD-')),
-      `${observedStatus} continuity events require --evidence with one or more EVD IDs`, {
-        code: 'MISSING_EVIDENCE', details: { status: observedStatus, evidence_refs: evidenceRefs },
-      });
+    requireEvidence(repo, evidenceRefs, `${observedStatus} continuity events require --evidence`);
   }
   const id = makeId(ID_PREFIXES.continuity_event);
   const value = seal({

@@ -110,6 +110,7 @@ export function status(input = '.') {
     active_locks: activeLocks(repo).map(({ lock }) => lock),
     errors: verification.errors,
     warnings: verification.warnings,
+    notices: verification.notices,
   };
 }
 
@@ -142,6 +143,7 @@ export function projectContext(input = '.', options = {}) {
     active_locks: activeLocks(repo).map(({ lock }) => lock),
     errors: verification.errors,
     warnings: verification.warnings,
+    notices: verification.notices,
   };
 }
 

@@ -63,7 +63,9 @@ export function createDeviceIdentity(input = '.', options = {}) {
   const name = String(options.name || options.device || '').trim();
   invariant(name, '--name is required for device identity creation', { code: 'INVALID_ARGUMENT' });
   const platform = String(options.platform || 'unknown').trim();
-  const { repo } = preflightWrite(input, { ...options, actor: options.actor || name }, 'identity:create');
+  const { repo } = preflightWrite(input, { ...options, actor: options.actor || name }, 'identity:create', {
+    reads: (file) => file.startsWith('identities/'),
+  });
   assertIdentityProtocol(repo);
   const id = makeId('DEV');
   const signing = crypto.generateKeyPairSync('ed25519');

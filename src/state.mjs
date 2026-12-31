@@ -10,7 +10,9 @@ import {
   STATE_DIRECTORY,
 } from './constants.mjs';
 import { digestObject, sha256 } from './canonical-json.mjs';
+import { csv } from './args.mjs';
 import { AhpError, invariant } from './errors.mjs';
+import { requireEvidence } from './evidence.mjs';
 import {
   ensureDirectory,
   now,
@@ -123,6 +125,11 @@ export function initializeRepository(input, options = {}) {
     code: 'INVALID_CONFIDENCE', details: { value: projectState.confidence, allowed: CERTAINTY_LEVELS },
   });
 
+  invariant(projectState.phase !== 'VERIFIED' && projectState.confidence !== 'VERIFIED',
+    'A new project has no evidence yet, so it cannot start as VERIFIED. Record evidence, then use `ahp project state --evidence EVD-ID`.', {
+      code: 'MISSING_EVIDENCE',
+    });
+
   writeJsonAtomic(path.join(stateRoot, 'manifest.json'), manifest);
   writeJsonAtomic(path.join(stateRoot, 'state/project.json'), projectState);
   writeTextAtomic(path.join(stateRoot, 'README.md'), '# AHP+ state\n\nCanonical, Git-backed project continuity. Do not store secrets.\n');
@@ -184,6 +191,12 @@ export function updateProjectState(repositoryValue, options = {}) {
       code: 'INVALID_CONFIDENCE', details: { value: options.confidence, allowed: CERTAINTY_LEVELS },
     });
     current.confidence = options.confidence;
+  }
+  if (options.evidence !== undefined || options.phase === 'VERIFIED' || options.confidence === 'VERIFIED') {
+    current.evidence_refs = csv(options.evidence);
+    requireEvidence(repositoryValue, current.evidence_refs, 'VERIFIED project state requires --evidence');
+  } else if (current.phase !== 'VERIFIED' && current.confidence !== 'VERIFIED') {
+    delete current.evidence_refs;
   }
   if (options.objective !== undefined) current.objective = String(options.objective);
   if (options['next-action'] !== undefined) current.next_action = String(options['next-action']);

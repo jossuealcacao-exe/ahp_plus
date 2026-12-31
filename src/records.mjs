@@ -10,7 +10,9 @@ import {
 } from './constants.mjs';
 import { csv } from './args.mjs';
 import { AhpError, invariant } from './errors.mjs';
+import { requireEvidence } from './evidence.mjs';
 import { makeId, now, readJsonObjects, relativeUnix, writeJsonAtomic, writeJsonExclusive } from './fs-utils.mjs';
+import { seal } from './integrity.mjs';
 import { damageNotice, preflightWrite, recordFile } from './preflight.mjs';
 import { documentVersion, projectId, repository } from './state.mjs';
 
@@ -72,6 +74,15 @@ export function findRecord(repoOrInput, id) {
   return allRecords(repoOrInput).find(({ record }) => record.id === id) || null;
 }
 
+// An accepted decision never changes again, so its content can be sealed when it is written.
+function sealAccepted(record) {
+  return record.kind === 'decision' && record.status === 'ACCEPTED' ? seal(record) : record;
+}
+
+function requireVerifiedSource(repo, sourceRefs, kind) {
+  requireEvidence(repo, sourceRefs.filter((reference) => reference.startsWith('EVD-')), `A VERIFIED ${kind} requires --source`);
+}
+
 /** Matches the state file of one record, found by name or, when it was named by hand, by content. */
 function isRecordFile(input, id) {
   const repo = repository(input);
@@ -85,13 +96,11 @@ export function createRecord(input, kind, options = {}) {
   const { repo, damaged } = preflightWrite(input, options, `record:${kind}`, { reads: () => false });
   const { status, confidence } = assertCommon(kind, options);
   const sourceRefs = csv(options.source);
-  if (kind === 'qa' && status === 'PASS') {
-    invariant(sourceRefs.length > 0 && sourceRefs.every((reference) => reference.startsWith('EVD-')),
-      'PASS QA requires --source with one or more EVD IDs', { code: 'MISSING_EVIDENCE' });
-  }
+  if (kind === 'qa' && status === 'PASS') requireEvidence(repo, sourceRefs, 'PASS QA requires --source');
+  if (status === 'VERIFIED' || confidence === 'VERIFIED') requireVerifiedSource(repo, sourceRefs, kind);
   const timestamp = now();
   const id = makeId(ID_PREFIXES[kind]);
-  const record = {
+  const record = sealAccepted({
     schema_version: documentVersion(repo),
     id,
     kind,
@@ -106,7 +115,7 @@ export function createRecord(input, kind, options = {}) {
     source_refs: sourceRefs,
     base_commit: repo.git.commit,
     tags: csv(options.tags),
-  };
+  });
   const file = path.join(directoryFor(repo, kind), `${id}.json`);
   writeJsonExclusive(file, record);
   return { ...record, file: path.relative(repo.repoRoot, file).split(path.sep).join('/'), ...damageNotice(damaged) };
@@ -190,8 +199,10 @@ export function supersedeDecision(input, id, options = {}) {
   const confidence = String(options.confidence || (options.accept ? 'USER_CONFIRMED' : 'UNVERIFIED'));
   const { repo, damaged } = preflightWrite(input, options, `decision:${id}`, { reads: isRecordFile(input, id) });
   if (status === 'ACCEPTED') invariant(['VERIFIED', 'USER_CONFIRMED'].includes(confidence), 'Accepted decisions require verified authority', { code: 'INVALID_CONFIDENCE' });
+  const sourceRefs = csv(options.source);
+  if (confidence === 'VERIFIED') requireVerifiedSource(repo, sourceRefs, 'decision');
   const timestamp = now();
-  const replacement = {
+  const replacement = sealAccepted({
     schema_version: documentVersion(repo),
     id: makeId(ID_PREFIXES.decision),
     kind: 'decision',
@@ -203,11 +214,11 @@ export function supersedeDecision(input, id, options = {}) {
     created_at: timestamp,
     updated_at: timestamp,
     actor: actorFrom(options),
-    source_refs: csv(options.source).length ? csv(options.source) : [id],
+    source_refs: sourceRefs.length ? sourceRefs : [id],
     base_commit: repo.git.commit,
     tags: csv(options.tags),
     supersedes: id,
-  };
+  });
   const file = recordFile(repo, 'decision', replacement.id);
   writeJsonExclusive(file, replacement);
   return { ...replacement, ...damageNotice(damaged) };

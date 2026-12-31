@@ -94,7 +94,7 @@ function planFile(repo, entry, platform, options) {
 }
 
 export function adapterPlan(input, name, options = {}) {
-  const { repo } = preflightWrite(input, options, `adapter:${name}`);
+  const { repo } = preflightWrite(input, options, `adapter:${name}`, { reads: () => false });
   const seen = new Set();
   const entries = [];
   for (const platform of selectedPlatforms(name)) {

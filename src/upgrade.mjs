@@ -43,7 +43,7 @@ export function applyUpgrade(input = '.', options = {}) {
     code: 'APPLY_REQUIRED', exitCode: 2,
   });
   if (!plan.applicable) return { ...plan, mode: 'UNCHANGED' };
-  const { repo } = preflightWrite(input, options, 'protocol:upgrade');
+  const { repo } = preflightWrite(input, options, 'protocol:upgrade', { reads: () => false });
   const timestamp = now();
   const manifest = {
     ...repo.manifest,

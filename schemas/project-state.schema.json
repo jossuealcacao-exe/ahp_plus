@@ -26,6 +26,7 @@
     "confidence": {
       "enum": ["VERIFIED", "USER_CONFIRMED", "INFERRED", "UNVERIFIED", "STALE", "CONFLICTED"]
     },
+    "evidence_refs": { "type": "array", "items": { "type": "string", "pattern": "^EVD-[0-9]{8}-[A-F0-9]{8}$" } },
     "blockers": { "type": "array", "items": { "type": "string" } },
     "base_commit": { "type": ["string", "null"] },
     "created_at": { "type": "string", "format": "date-time" },

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
@@ -17,7 +18,7 @@ import {
 } from './constants.mjs';
 import { canonicalJson, digestObject } from './canonical-json.mjs';
 import { isJsonObject, readJson, relativeUnix, walkFiles, walkJson } from './fs-utils.mjs';
-import { gitCommitRelation, gitState } from './git.mjs';
+import { gitCommitRelation, gitState, runGit } from './git.mjs';
 import { causalParents } from './integrity.mjs';
 import { resolveRepository, statePaths } from './root.mjs';
 
@@ -302,6 +303,24 @@ export function isCoreError(error) {
   return !file || CORE_FILES.has(file) || error.endsWith(SECRET_FOUND);
 }
 
+/**
+ * Whether an accepted decision says something else than it did at HEAD. Its seal answers that from
+ * then on, but a note written by hand has none, and an edit can remove one.
+ */
+function editedSinceHead(git, file, record) {
+  const relative = relativeUnix(git.root, file);
+  if (!git.commit || !git.ahp_state_changed_files.some((entry) => entry.path === relative && entry.code !== '??')) return false;
+  let committed;
+  try {
+    committed = JSON.parse(runGit(git.root, ['show', `HEAD:${relative}`], 'null'));
+  } catch {
+    return false;
+  }
+  if (committed?.kind !== 'decision' || committed.status !== 'ACCEPTED') return false;
+  const current = committed.integrity ? record : { ...record, integrity: undefined };
+  return !isDeepStrictEqual(current, committed.integrity ? committed : { ...committed, integrity: undefined });
+}
+
 function readDocument(file, relative, errors) {
   let value;
   try {
@@ -389,11 +408,20 @@ export function verifyRepository(input = '.', options = {}) {
     ...walkJson(paths.records),
     ...walkJson(paths.evidence),
   ];
+  const git = gitState(resolved.repoRoot);
+  // Claims made before evidence was required. They stay valid, so they are said and not counted.
+  const unproven = [];
+  if ([project.phase, project.confidence].includes('VERIFIED') && !project.evidence_refs?.length) unproven.push('state/project.json');
+  for (const reference of Array.isArray(project.evidence_refs) ? project.evidence_refs : []) references.push({ file: 'state/project.json', reference });
   for (const file of recordFiles) {
     const relative = relativeUnix(resolved.stateRoot, file);
     const record = readDocument(file, relative, errors);
     if (!record) continue;
     validateRecord(record, relative, errors, warnings);
+    if (record.kind === 'decision' && record.integrity !== undefined) validateIntegrity(record, relative, errors);
+    if (editedSinceHead(git, file, record)) errors.push(`${relative}: accepted decision was edited; restore it from Git and record the change with \`ahp record supersede\``);
+    if (record.kind !== 'evidence' && [record.status, record.confidence].includes('VERIFIED')
+      && !(Array.isArray(record.source_refs) && record.source_refs.some((reference) => String(reference).startsWith('EVD-')))) unproven.push(relative);
     if (record.project_id && record.project_id !== manifest.project_id) errors.push(`${relative}: project_id differs from manifest`);
     if (record.id) {
       if (ids.has(record.id)) errors.push(`${relative}: duplicate ID also in ${ids.get(record.id)}`);
@@ -548,7 +576,6 @@ export function verifyRepository(input = '.', options = {}) {
     if (!ids.has(reference)) warnings.push(`${file}: unresolved source_ref ${reference}`);
   }
 
-  const git = gitState(resolved.repoRoot);
   if (project.base_commit && git.commit && project.base_commit !== git.commit) {
     const relation = gitCommitRelation(resolved.repoRoot, project.base_commit, git.commit);
     if (relation.relation === 'BASE_UNAVAILABLE') {
@@ -574,6 +601,7 @@ export function verifyRepository(input = '.', options = {}) {
     git,
     errors,
     warnings,
+    notices: unproven.map((file) => `${file}: VERIFIED without evidence`),
     checked_files: walkJson(resolved.stateRoot).length,
     strict: Boolean(options.strict),
   };
