@@ -1,10 +1,11 @@
 # AHP+ Protocol Specification 1.4
 
 Status: stable specification for AHP+ protocol 1.4.0, implemented by the 1.4.x
-reference CLI. Patch releases of the CLI MUST NOT change protocol semantics or
-schema versions; clarifications to this document MUST describe behavior the
-1.4.0 schemas already accept. Implementations MUST retain read compatibility
-with sealed 1.1.0, 1.2.0, and 1.3.0 documents.
+and 1.5.x reference CLIs. Section 19 holds the rules added by CLI 1.5, which keeps
+the 1.4.0 document version. Patch releases of the CLI MUST NOT change protocol
+semantics or schema versions; clarifications to this document MUST describe
+behavior the 1.4.0 schemas already accept. Implementations MUST retain read
+compatibility with sealed 1.1.0, 1.2.0, and 1.3.0 documents.
 
 ## 1. Scope
 
@@ -390,11 +391,13 @@ Core conformance requires:
 
 See `docs/CONFORMANCE.md`.
 
-## 19. Draft amendments for 1.5
+## 19. Rules added by CLI 1.5
 
-This section is not part of the stable 1.4.0 specification. It describes
-behavior on the development branch that a 1.4.x CLI does not accept, so it MUST
-ship in a minor release.
+These rules add optional fields to 1.4.0 documents, so a project needs no
+upgrade and its manifest keeps protocol 1.4.0. A 1.4.x CLI reads everything a
+1.5.x CLI writes, with one exception: it reports a branched session (19.1) as
+invalid, as it always has. Projects that share rooms across Git branches SHOULD
+use a 1.5.x CLI everywhere.
 
 ### 19.1 Branched sessions
 

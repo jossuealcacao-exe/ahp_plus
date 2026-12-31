@@ -36,6 +36,11 @@ fixtures and demonstrates the following behaviors:
 25. Opens conversation rooms only on 1.4.0 manifests, restricts senders and
     recipients to room participants, preserves causal message fingerprints,
     filters inboxes per participant, and bounds explicit waits.
+26. Accepts sessions written on several branches or at the same time, joins them
+    in the next room message, and still reports a missing event.
+27. Reports a damaged state file without stopping writes that do not depend on it.
+28. Seals accepted decisions and reports one that was edited.
+29. Requires existing evidence for a new `VERIFIED` claim.
 
 Reference checks:
 

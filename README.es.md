@@ -18,8 +18,8 @@
 
 ---
 
-> **Lanzamiento estable:** AHP+ `1.4.2` incorpora identidad por dispositivo,
-> transporte cifrado, consulta en vivo acotada y salas de proyecto compartidas.
+> **Lanzamiento estable:** AHP+ `1.5.0` mantiene válidas las salas al unir
+> ramas de Git, aísla los archivos dañados y exige evidencia para `VERIFIED`.
 > Instálalo localmente en el proyecto desde npm con el comando versionado de
 > abajo.
 
@@ -56,7 +56,7 @@ La instalación local y configuración de IDE de AHP+ 1.4 se hacen con un solo
 comando:
 
 ```bash
-npx @jossuealcala/ahp-plus@1.4.3 setup .
+npx @jossuealcala/ahp-plus@1.5.0 setup .
 ```
 
 `setup` fija la versión exacta, inicializa o actualiza `.ahp/` con respaldo,
@@ -68,7 +68,7 @@ de la publicación, prueba el tarball local exacto o usa `node bin/ahp.mjs setup
 Si el proyecto usa un solo IDE, limita la integración generada:
 
 ```bash
-npx @jossuealcala/ahp-plus@1.4.3 setup . --platforms codex
+npx @jossuealcala/ahp-plus@1.5.0 setup . --platforms codex
 ```
 
 Ejecuta el primer pulso:
@@ -87,7 +87,7 @@ Revisa los archivos generados antes de confirmarlos. AHP+ nunca ejecuta commit,
 push, merge, deploy, publicación o eliminación, ni se concede autoridad.
 
 Para una instalación reproducible exacta usa
-`@jossuealcala/ahp-plus@1.4.3`. No uses `main` como dependencia de producción.
+`@jossuealcala/ahp-plus@1.5.0`. No uses `main` como dependencia de producción.
 
 ## Cómo funciona
 

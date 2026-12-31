@@ -64,7 +64,7 @@ operation.
 | `ahp project verify --strict` | Validate structure, semantics, references, secrets, and integrity. |
 | `ahp project doctor` | Check Git identity, repository scope, layout, and validation. |
 | `ahp project ready` | Separate local continuation readiness from transport readiness. |
-| `ahp project state` | Update stable project state after concurrency preflight. |
+| `ahp project state` | Update stable project state after concurrency preflight. `VERIFIED` needs `--evidence EVD-ID`. |
 | `ahp project root` | Report the resolved Git and AHP+ roots. |
 | `ahp project upgrade --plan/--apply` | Upgrade active metadata while preserving sealed history and backups. |
 

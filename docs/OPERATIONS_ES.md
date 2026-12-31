@@ -60,6 +60,17 @@ npx ahp record evidence . \
 El resultado debe describir lo observado. Si la prueba tuvo limitaciones,
 decláralas mediante `--limitations`.
 
+Desde 1.5, marcar el proyecto o un registro como `VERIFIED` exige una evidencia
+que exista:
+
+```bash
+npx ahp project state . --confidence VERIFIED --evidence EVD-...
+```
+
+Una decisión aceptada no se edita: si alguien cambia su archivo a mano,
+`ahp project verify` lo reporta. Para corregirla, usa
+`ahp record supersede DEC-... --title "..."`.
+
 ## Continuidad entre plataformas
 
 En la plataforma emisora:

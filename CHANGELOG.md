@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-For 1.5.0. A 1.4.x CLI still rejects a session that has branches, so everyone
-who shares a project needs to update before relying on this.
+## 1.5.0 — 2026-12-31
+
+Projects keep protocol 1.4.0 and need no migration. A 1.4.x CLI still rejects a
+session that has branches, so everyone who shares rooms across Git branches
+needs to update.
 
 - Keep a session valid when two branches, or two agents at once, write to it.
   Before, merging them left duplicate sequence numbers, and every later write
