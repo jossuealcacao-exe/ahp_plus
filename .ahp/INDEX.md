@@ -1,15 +1,15 @@
 # AHP+ Project Context
 
 - Project: ahp-plus
-- Phase: VERIFIED
-- Objective: Deliver AHP+ 1.4 simple setup, bounded live Codex-Claude consultation, and device-authenticated encrypted relay
+- Phase: READY_FOR_QA
+- Objective: Release AHP+ 1.5.0: sessions that survive Git branches, contained file damage, sealed decisions, and evidence for VERIFIED
 - Confidence: VERIFIED
-- Git branch: main
-- Git commit: 220688cbc3b023d30372a5018773975ddcd22fd5
+- Git branch: claude/fork-safe-events
+- Git commit: f878541876870898908d13b5127ff079a5e48d90
 - Working tree: DIRTY
 - Portability: LOCAL_ONLY — Project working-tree changes are not transported by Git.
-- State revision: 366e4cdda2d535dee9c5bd81e3c6eed5170f41c2597700e278120775dbc54697
-- Next action: 1.4.3 is released on npm and GitHub (tag v1.4.3 at 43d222a, CI run 53009251582). Agree the next AHP+ work item with the owner.
+- State revision: 3b8ab77f8dc1801e47d3345cdf1ec7137904f5b39906cd7bf037cd55f8fc1a58
+- Next action: Owner reviews branch claude/fork-safe-events, then authorizes push, CI, merge, tag v1.5.0 and npm publish from a clean checkout. MADRE 1.1.9 pins it afterwards.
 
 ## Blockers
 
@@ -21,6 +21,7 @@
 
 ## Active records
 
+- [evidence/OBSERVED/VERIFIED] EVD-20261231-BA5DD3FA: 1.5.0 release candidate checks
 - [qa/PASS/VERIFIED] QA-20260904-B2A1743A: AHP+ 1.4.0 stable candidate acceptance
 - [evidence/OBSERVED/VERIFIED] EVD-20260904-D0B8B79E: AHP+ 1.4.0 stable candidate verified release gate
 - [evidence/OBSERVED/UNVERIFIED] EVD-20260904-17231286: AHP+ 1.4.0 stable candidate release gate
